@@ -9,7 +9,7 @@ Generate synthetic Q&A training data, evaluate quality with LLM-as-Judge, analyz
   <img src="https://raw.githubusercontent.com/rubsj/ai-synthetic-data-generator/main/docs/screenshots/dashboard.png" alt="Streamlit Dashboard" width="800"/>
 </p>
 
-**Live Dashboard:** Deploying in Week 8 of the portfolio sprint. Link will be added here.
+**Live Dashboard:** Deploying after all 9 projects complete. Link will be added here.
 
 ## Results
 
