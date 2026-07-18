@@ -1,7 +1,7 @@
 # P1 Requirements — v2 (Rework)
 
 **Project:** ai-synthetic-data-generator · **Owner:** Ruby
-**Status:** DRAFT — freeze at `/kickoff` with commit `docs: freeze requirements v2`
+**Status:** FROZEN — committed at `/kickoff`
 **Lineage:** Notion original ([Mini_Project_1_Requirements](https://app.notion.com/p/335db630640a811f88f5d0d8a960bbf1)) → PRD v1 as-built (`docs/PRD.md`, Feb 2026) → this v2 rework (Jul 2026)
 
 **Why this rework exists.** The repo's two results artifacts contradict each other: `results/metrics.json` reports 36 → 0 failures (100% reduction, claimed in the README); the newer `results/correction_comparison.json` reports 36 → 12 → 8 → 8 (77.8%, all `target_met: false`). In the newer run, `v2_corrected` is identical to `v2_generated` per mode, meaning the final correction stage almost certainly never executed against live data. v2 fixes the instrument, re-runs once at scale, and reports whatever that run produces, with uncertainty attached. The fence is scale + statistics + documentation integrity. No new features.
