@@ -10,7 +10,7 @@
 - **Data & Viz**: pandas, scikit-learn, matplotlib, seaborn
 - **App & Demo**: Streamlit
 - **Test & Lint**: pytest, pytest-cov, ruff
-- **Run**: `uv run python src/generator.py` · **Test**: `uv run pytest tests/ -x` · **Lint**: `ruff check .`
+- **Run**: `uv run python -m src.generator` · **Test**: `uv run pytest tests/ -x` · **Lint**: `ruff check .`
 
 ## Non-negotiables
 
@@ -44,3 +44,4 @@
 - **API-call ceiling per run**: 1,000 calls. Multi-stage pipelines (generate → validate → evaluate → correct) must budget across all stages and report run_id in every output artifact.
 - **Published numbers are canonical only with run_id**: Any metric, pass rate, or chart posted to results/ must cite the exact API run that produced it. Correction experiments retrace prior runs; do not republish old results under new run_id.
 - **Correction stage is a full rewrite or a bug**: If a correction stage returns its input unchanged and only flags failures, it is a reporting error, not a valid result. Corrections must either fix records or be skipped; incomplete fixes are incomplete work.
+- **ADR location**: all ADRs, existing and new, live in `docs/adr/` — never `docs/decisions/`. /architect and mid-build ADR work file there.
