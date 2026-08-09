@@ -1,7 +1,7 @@
 %% docs/architecture/diagrams/publish-gate-flow.mermaid
 %% ADR-006 §3, §5 — canonical is a status conferred by a gate, not by
 %% whichever run wrote the file last. This is the control that would have
-%% caught the 2026-03-02 contradiction before it reached the README.
+%% caught the baseline run's contradiction before it reached the README.
 %% Read with ADR-006 (why) and run-context-flow.mermaid (what produces the input).
 
 flowchart TD
@@ -26,7 +26,7 @@ flowchart TD
     end
 
     G1 -->|"no, failures present"| QUAR
-    G2 -->|"VIOLATED — this is the<br/>Mar-2 bug shape"| HARD["HARD ERROR<br/>R1 regression test pins this<br/>at runtime and in CI"]
+    G2 -->|"VIOLATED — this is the<br/>baseline run's bug shape"| HARD["HARD ERROR<br/>R1 regression test pins this<br/>at runtime and in CI"]
     G3 -->|mismatch| QUAR
     G4 -->|exceeded| QUAR
 

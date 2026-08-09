@@ -9,7 +9,8 @@
 ## Context
 
 The repo's two results artifacts contradict each other: `results/metrics.json` claims a 36 → 0
-failure pipeline (100% reduction); `results/correction_comparison.json` (2026-03-02) reports
+failure pipeline (100% reduction); `results/correction_comparison.json`, written by the baseline
+run (the as-built project's final pipeline execution), reports
 36 → 12 → 8 → 8 with `v2_corrected` identical to `v2_generated`.
 
 Forensics on the disk artifacts (2026-08-09, no API calls):
@@ -103,7 +104,7 @@ via the publish gate. Rejected in favor of accounting + gate (Ruby's call, 2026-
 ## Validation plan
 
 - Regression test (R1): a correction stage given flagged failures that returns input unchanged
-  raises; test fixture reproduces the Mar-2 shape (identical content, `v2` tags intact).
+  raises; test fixture reproduces the baseline run's shape (identical content, `v2` tags intact).
 - Shared-run test (R2): both published artifacts carry identical `run_id`/`generated_at`.
 - Publish-gate test: a run with `failed > 0` cannot publish; a clean run can.
 - Stability-path test: the stability entry point provably bypasses `_load_judge_cache`.
@@ -114,7 +115,7 @@ via the publish gate. Rejected in favor of accounting + gate (Ruby's call, 2026-
 Every stage signature changes to accept `RunContext` — roughly a day of refactor before new
 science happens, paid once. Artifacts become append-only per run; disk usage grows per run
 (acceptable at this scale). The dashboard and README read only published canonical artifacts,
-so they can no longer observe half-written state. The Mar-2 run's numbers remain visible in
+so they can no longer observe half-written state. The baseline run's numbers remain visible in
 `results/archive/`, preserving the honesty arc. ADR-004's claimed 100% reduction is
 superseded by whatever the canonical run reports (with CIs, per R8); ADR-004 is not rewritten
 — decision logs are append-only, and this ADR is the correction of record.
