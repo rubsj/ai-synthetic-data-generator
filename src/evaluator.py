@@ -110,8 +110,18 @@ def _build_judge_user_prompt(record: GeneratedRecord) -> str:
 def _judge_cache_key(record: GeneratedRecord) -> str:
     """Cache key for a judge evaluation.
 
-    Combines the judge prompt + record trace_id to produce a unique key.
-    Using trace_id ensures each record gets its own cached evaluation.
+    Hashes the judge system prompt plus the user prompt, which embeds the
+    record's category, difficulty and full JSON. The key is therefore
+    CONTENT-keyed, not record-keyed: trace_id is deliberately absent, so two
+    records with identical content share a cached verdict, and any change to a
+    record's content misses the cache and forces a fresh call.
+
+    Two consequences worth knowing:
+      - Re-judging unchanged content cannot produce a different verdict. A
+        stability measurement (R6) must pass use_cache=False or it measures the
+        cache's determinism rather than the judge's.
+      - Identical verdicts across a correction stage are evidence the content
+        did not change, not evidence the judge misbehaved.
     """
     prompt = f"{_JUDGE_SYSTEM_PROMPT}\n---\n{_build_judge_user_prompt(record)}"
     return f"judge_{hashlib.md5(prompt.encode()).hexdigest()}"
