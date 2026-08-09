@@ -1,0 +1,44 @@
+%% docs/architecture/diagrams/publish-gate-flow.mermaid
+%% ADR-006 §3, §5 — canonical is a status conferred by a gate, not by
+%% whichever run wrote the file last. This is the control that would have
+%% caught the 2026-03-02 contradiction before it reached the README.
+%% Read with ADR-006 (why) and run-context-flow.mermaid (what produces the input).
+
+flowchart TD
+    SNAP[("in-memory stage snapshot<br/>every StageResult from this run")]
+
+    SNAP --> REP["reporting.py — SINGLE WRITER<br/>derives BOTH artifacts from this one snapshot"]
+    REP --> A1["results/runs/RUN_ID/metrics.json"]
+    REP --> A2["results/runs/RUN_ID/correction_comparison.json"]
+
+    A1 --> G1
+    A2 --> G1
+
+    subgraph GATE["Publish gate — all checks must pass"]
+        G1{"every stage<br/>failed == 0 ?"}
+        G2{"correction invariant:<br/>flagged failures exist<br/>AND output identical to input ?"}
+        G3{"shared-run invariant:<br/>both artifacts carry the same<br/>run_id and generated_at ?"}
+        G4{"ctx.calls_used<br/>within 1000 ceiling ?"}
+
+        G1 -->|yes| G2
+        G2 -->|"no violation"| G3
+        G3 -->|match| G4
+    end
+
+    G1 -->|"no, failures present"| QUAR
+    G2 -->|"VIOLATED — this is the<br/>Mar-2 bug shape"| HARD["HARD ERROR<br/>R1 regression test pins this<br/>at runtime and in CI"]
+    G3 -->|mismatch| QUAR
+    G4 -->|exceeded| QUAR
+
+    HARD --> QUAR
+
+    QUAR["run stays in results/runs/RUN_ID/<br/>inert, inspectable, NEVER canonical"]
+
+    G4 -->|ok| ARCH["move prior canonical to<br/>results/archive/run-2026-03-02/<br/>with a one-line note — git history<br/>is not a display surface R4"]
+    ARCH --> PUB["copy both artifacts to results/<br/>THE canonical location"]
+
+    PUB --> RD["README results table"]
+    PUB --> SL["streamlit_app.py dashboard"]
+    PUB --> AN["analysis.py — charts<br/>READS published artifacts only,<br/>no longer a writer"]
+
+    NOTE["Why a separate step at all:<br/>a run may be partial, broken or experimental.<br/>Compute and publish are different verbs.<br/>Parallel: CI artifact vs tagged release."]
