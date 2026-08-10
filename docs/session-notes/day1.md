@@ -89,3 +89,9 @@ Full suite: 210 passed, 3 failed (exactly 1.3/1.4/1.5) — no other regressions.
   tested here since `CorrectionNoOpError` and the outcome types don't exist yet.
 - **ADR candidate:** no — this phase implements ADR-006 items already accepted, no new
   architectural decision surfaced.
+
+**Phase 2 scope note (from the Surprising finding above):** item 2.6, while rewriting
+`tests/test_corrector.py`'s `TestCorrectBatch` tests for the new `CorrectionStageResult`
+return type, should also patch `_CACHE_DIR` to `tmp_path` in those same tests — closes
+the real-`data/cache/`-write gap found today. This does not change 2.6's proof command or
+scope in the plan; it's a sub-detail of work already scheduled there.
