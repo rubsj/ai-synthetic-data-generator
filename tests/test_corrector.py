@@ -20,6 +20,7 @@ from src.corrector import (
     _build_correction_prompt,
     _correction_cache_key,
     _count_failures,
+    _create_client,
     _load_correction_cache,
     _save_correction_cache,
     _v2_prompt_hash,
@@ -98,6 +99,27 @@ def _make_generated_record(trace_id: str = "test-001") -> GeneratedRecord:
         prompt_hash="abc123",
         record=record,
     )
+
+
+# ===========================================================================
+# _create_client
+# ===========================================================================
+
+
+class TestCreateClient:
+    """Tests for _create_client — fully mocked, zero real client construction."""
+
+    def test_create_client_wraps_openai_with_instructor(self) -> None:
+        with patch("src.corrector.load_dotenv") as mock_load_dotenv, \
+             patch("src.corrector.OpenAI") as mock_openai, \
+             patch("src.corrector.instructor.from_openai") as mock_from_openai:
+            mock_from_openai.return_value = "wrapped-client"
+            client = _create_client()
+
+        mock_load_dotenv.assert_called_once()
+        mock_openai.assert_called_once()
+        mock_from_openai.assert_called_once_with(mock_openai.return_value)
+        assert client == "wrapped-client"
 
 
 # ===========================================================================
@@ -200,22 +222,27 @@ class TestCorrectBatch:
             [record], judge, client=MagicMock(), version_tag="v1_corrected"
         )
 
-        assert len(result) == 1
-        assert result[0].template_version == "v1"  # unchanged
+        assert len(result.records) == 1
+        assert result.records[0].template_version == "v1"  # unchanged
+        assert result.clean == 1
+        assert result.changed_count == 0
 
-    def test_correct_batch_when_failing_record_gets_corrected(self) -> None:
+    def test_correct_batch_when_failing_record_gets_corrected(self, tmp_path: Path) -> None:
         record = _make_generated_record("r1")
         judge = [_make_judge_dict("r1", ["incomplete_answer"])]
 
         mock_client = MagicMock()
         mock_client.chat.completions.create.return_value = record.record
 
-        result = correct_batch(
-            [record], judge, client=mock_client, use_cache=False
-        )
+        with patch("src.corrector._CACHE_DIR", tmp_path):
+            result = correct_batch(
+                [record], judge, client=mock_client, use_cache=False
+            )
 
-        assert len(result) == 1
-        assert result[0].template_version == "v1_corrected"
+        assert len(result.records) == 1
+        assert result.records[0].template_version == "v1_corrected"
+        assert result.corrected == 1
+        assert result.changed_count == 1
 
     def test_correct_batch_when_no_judge_result_passes_through(self) -> None:
         """When no judge result exists for a record, it passes through unchanged."""
@@ -227,23 +254,25 @@ class TestCorrectBatch:
             [record], judge, client=MagicMock(), version_tag="v1_corrected"
         )
 
-        assert len(result) == 1
-        assert result[0].trace_id == "r1"
-        assert result[0].template_version == "v1"  # unchanged
+        assert len(result.records) == 1
+        assert result.records[0].trace_id == "r1"
+        assert result.records[0].template_version == "v1"  # unchanged
+        assert result.skipped == 1
 
-    def test_correct_batch_when_version_tag_set_propagates_to_corrected(self) -> None:
+    def test_correct_batch_when_version_tag_set_propagates_to_corrected(self, tmp_path: Path) -> None:
         record = _make_generated_record("r1")
         judge = [_make_judge_dict("r1", ["safety_violations"])]
 
         mock_client = MagicMock()
         mock_client.chat.completions.create.return_value = record.record
 
-        result = correct_batch(
-            [record], judge, client=mock_client,
-            use_cache=False, version_tag="v2_corrected",
-        )
+        with patch("src.corrector._CACHE_DIR", tmp_path):
+            result = correct_batch(
+                [record], judge, client=mock_client,
+                use_cache=False, version_tag="v2_corrected",
+            )
 
-        assert result[0].template_version == "v2_corrected"
+        assert result.records[0].template_version == "v2_corrected"
 
 
 # ===========================================================================
@@ -334,6 +363,7 @@ class TestRunFullPipeline:
         results_dir = tmp_path / "results"
 
         # Mock JudgeResult from evaluate_batch
+        from src.run_context import CorrectionStageResult, EvaluationStageResult
         from src.schemas import FailureLabel, JudgeResult
         clean_judge = JudgeResult(
             trace_id="r1",
@@ -346,16 +376,18 @@ class TestRunFullPipeline:
             ],
             overall_quality_score=4,
         )
+        correction_result = CorrectionStageResult(records=[record], corrected=1)
+        evaluation_result = EvaluationStageResult(records=[clean_judge])
 
         # Patch at the source modules — run_full_pipeline imports locally
         with patch("src.corrector._GENERATED_DIR", generated_dir), \
              patch("src.corrector._LABELS_DIR", labels_dir), \
              patch("src.corrector._CORRECTED_DIR", corrected_dir), \
              patch("src.corrector._PROJECT_ROOT", tmp_path), \
-             patch("src.corrector.correct_batch", return_value=[record]) as mock_correct, \
+             patch("src.corrector.correct_batch", return_value=correction_result) as mock_correct, \
              patch("src.corrector.generate_v2_batch", return_value=[record]) as mock_gen_v2, \
              patch("src.corrector.analyze_failure_patterns", return_value={}), \
-             patch("src.evaluator.evaluate_batch", return_value=[clean_judge]) as mock_eval, \
+             patch("src.evaluator.evaluate_batch", return_value=evaluation_result) as mock_eval, \
              patch("src.evaluator.save_llm_labels"), \
              patch("src.evaluator.save_llm_labels_json"), \
              patch("src.corrector.save_corrected_records"), \
@@ -537,8 +569,15 @@ class TestCorrectRecord:
         client.chat.completions.create.assert_called_once()
         assert result is not None
 
-    def test_correct_batch_when_exception_falls_back_to_original(self, tmp_path: Path) -> None:
-        """When correct_record raises, the original record should be kept."""
+    def test_correct_batch_raises_no_op_when_only_flagged_record_fails(
+        self, tmp_path: Path
+    ) -> None:
+        """A single flagged record whose correction call fails is exactly the
+        R1 shape (flagged failures, zero records changed) — correct_batch
+        must raise CorrectionNoOpError, not silently fall back to the
+        original record the way the old catch-all did."""
+        from src.corrector import CorrectionNoOpError
+
         record = _make_generated_record("r1")
         judge = [_make_judge_dict("r1", ["incomplete_answer"])]
 
@@ -546,13 +585,8 @@ class TestCorrectRecord:
         client.chat.completions.create.side_effect = RuntimeError("LLM error")
 
         with patch("src.corrector._CACHE_DIR", tmp_path):
-            result = correct_batch(
-                [record], judge, client=client, use_cache=False
-            )
-
-        assert len(result) == 1
-        assert result[0].trace_id == "r1"
-        assert result[0].template_version == "v1"  # unchanged (not v1_corrected)
+            with pytest.raises(CorrectionNoOpError):
+                correct_batch([record], judge, client=client, use_cache=False)
 
 
 # ===========================================================================

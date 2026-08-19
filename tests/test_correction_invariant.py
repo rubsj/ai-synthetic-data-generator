@@ -1,18 +1,22 @@
-"""Red-first invariant tests for R1 (day-1-plan.md Phase 1, items 1.2-1.5).
+"""Invariant tests for R1 (day-1-plan.md Phase 1, items 1.3-1.5).
 
 R1 forensics (session-notes/day1.md) found the baseline run's correction stage
 produced no output: 30/30 v2_corrected records byte-identical to their inputs,
-0 tagged v2_corrected. The prime suspect is the catch-all at corrector.py:245,
-which turns "this record's correction call failed" into "nothing to do here" —
-identical in effect to a silent no-op. evaluator.py:244-245 has the matching
-catch-all for judge calls, which drops failed evaluations from the returned
-list while callers keep dividing by the original record count.
+0 tagged v2_corrected. The trigger was the catch-all at corrector.py:245,
+which turned "this record's correction call failed" into "nothing to do here"
+— identical in effect to a silent no-op. evaluator.py:244-245 had the matching
+catch-all for judge calls, which dropped failed evaluations from the returned
+list while callers kept dividing by the original record count.
 
-These four tests pin the current buggy behavior (1.2, which must PASS today)
-and encode the invariants the Phase 2 fix must satisfy (1.3-1.5, which must
-FAIL today). No OpenAI API calls: every client is a MagicMock stub, and every
-test patches the relevant _CACHE_DIR to tmp_path so a populated data/cache/
-can never mask the stub.
+These three tests encode the invariants Phase 2 (items 2.3/2.4) fixed:
+CorrectionNoOpError raises when flagged failures produced zero changes,
+per-record outcomes are reported instead of collapsed into a bare list, and
+evaluate_batch accounts for every record instead of silently dropping
+failures. Item 1.2's test (`test_current_catchall_reproduces_no_op`, which
+pinned the old catch-all's buggy behavior) was deleted in 2.5 — the behavior
+it documented no longer exists. No OpenAI API calls: every client is a
+MagicMock stub, and every test patches the relevant _CACHE_DIR to tmp_path so
+a populated data/cache/ can never mask the stub.
 """
 
 from __future__ import annotations
@@ -96,33 +100,6 @@ def _make_judge_result(trace_id: str = "r1", failing_modes: list[str] | None = N
         for m in _FAILURE_MODES
     ]
     return JudgeResult(trace_id=trace_id, labels=labels, overall_quality_score=3)
-
-
-# ===========================================================================
-# 1.2 — pins the current bug (must PASS today; deleted in 2.5)
-# ===========================================================================
-
-
-class TestCurrentCatchallNoOp:
-    """Documents the baseline run's failure signature: a client that raises
-    on every call reproduces "30/30 byte-identical, 0 tagged corrected" —
-    because the catch-all at corrector.py:245 appends the original record
-    instead of surfacing the failure."""
-
-    def test_current_catchall_reproduces_no_op(self, tmp_path: Path) -> None:
-        records = [_make_generated_record(f"r{i}") for i in range(5)]
-        judge = [_make_judge_dict(f"r{i}", ["incomplete_answer"]) for i in range(5)]
-
-        client = MagicMock()
-        client.chat.completions.create.side_effect = RuntimeError("simulated LLM outage")
-
-        with patch("src.corrector._CACHE_DIR", tmp_path):
-            result = correct_batch(records, judge, client=client, use_cache=False)
-
-        assert len(result) == 5
-        for original, produced in zip(records, result):
-            assert produced.record == original.record
-            assert produced.template_version == "v1"  # never re-tagged
 
 
 # ===========================================================================

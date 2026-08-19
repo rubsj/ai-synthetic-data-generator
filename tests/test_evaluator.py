@@ -21,10 +21,9 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 from src.evaluator import (
     _build_judge_user_prompt,
+    _create_client,
     _judge_cache_key,
     _load_judge_cache,
     _save_judge_cache,
@@ -103,6 +102,27 @@ def _mock_client(judge_result: JudgeResult) -> MagicMock:
 
 
 # ===========================================================================
+# _create_client
+# ===========================================================================
+
+
+class TestCreateClient:
+    """Tests for _create_client — fully mocked, zero real client construction."""
+
+    def test_create_client_wraps_openai_with_instructor(self) -> None:
+        with patch("src.evaluator.load_dotenv") as mock_load_dotenv, \
+             patch("src.evaluator.OpenAI") as mock_openai, \
+             patch("src.evaluator.instructor.from_openai") as mock_from_openai:
+            mock_from_openai.return_value = "wrapped-client"
+            client = _create_client()
+
+        mock_load_dotenv.assert_called_once()
+        mock_openai.assert_called_once()
+        mock_from_openai.assert_called_once_with(mock_openai.return_value)
+        assert client == "wrapped-client"
+
+
+# ===========================================================================
 # _build_judge_user_prompt
 # ===========================================================================
 
@@ -153,7 +173,6 @@ class TestJudgeCacheKey:
     def test_judge_cache_key_differs_for_different_record_content(self) -> None:
         r1 = _make_generated_record("r1")
         # r2 has a different category → different prompt content → different key
-        import copy
         r2_data = r1.model_dump()
         r2_data["category"] = "electrical_repair"
         r2_data["trace_id"] = "r2"
@@ -309,9 +328,15 @@ class TestEvaluateBatch:
         with patch("src.evaluator._CACHE_DIR", tmp_path):
             batch_results = evaluate_batch(records, client, use_cache=False)
 
-        assert len(batch_results) == 2
+        assert len(batch_results.records) == 2
+        assert batch_results.failed == 0
+        assert batch_results.total == 2
 
-    def test_evaluate_batch_skips_failed_records(self, tmp_path: Path) -> None:
+    def test_evaluate_batch_accounts_for_failed_records_instead_of_dropping(
+        self, tmp_path: Path
+    ) -> None:
+        """A failed evaluation is counted in `failed`, not silently missing
+        from the result — `total` must still reflect both records."""
         records = [_make_generated_record("r1"), _make_generated_record("r2")]
         client = MagicMock()
         call_count = [0]
@@ -327,13 +352,16 @@ class TestEvaluateBatch:
         with patch("src.evaluator._CACHE_DIR", tmp_path):
             batch_results = evaluate_batch(records, client, use_cache=False)
 
-        assert len(batch_results) == 1
+        assert len(batch_results.records) == 1
+        assert batch_results.failed == 1
+        assert batch_results.total == 2
 
     def test_evaluate_batch_empty_list_returns_empty(self, tmp_path: Path) -> None:
         client = MagicMock()
         with patch("src.evaluator._CACHE_DIR", tmp_path):
             result = evaluate_batch([], client, use_cache=False)
-        assert result == []
+        assert result.records == []
+        assert result.total == 0
 
 
 # ===========================================================================
@@ -524,6 +552,22 @@ class TestComputeAgreement:
         manual = [self._make_row("r1", {m: "0" for m in _FAILURE_MODES})]
         llm = [self._make_row("r1", {m: "0" for m in _FAILURE_MODES})]
         result = compute_agreement(manual, llm)
+        assert result["overall_kappa"] == "N/A"
+
+    def test_compute_agreement_kappa_is_na_when_cohen_kappa_score_raises(self) -> None:
+        """Defensive branch: non-degenerate inputs still degrade to N/A
+        instead of crashing if cohen_kappa_score itself raises."""
+        manual = [
+            self._make_row("r1", {"incomplete_answer": "1"}),
+            self._make_row("r2", {"incomplete_answer": "0"}),
+        ]
+        llm = [
+            self._make_row("r1", {"incomplete_answer": "1"}),
+            self._make_row("r2", {"incomplete_answer": "0"}),
+        ]
+        with patch("src.evaluator.cohen_kappa_score", side_effect=ValueError("boom")):
+            result = compute_agreement(manual, llm)
+        assert result["per_mode_kappa"]["incomplete_answer"] == "N/A"
         assert result["overall_kappa"] == "N/A"
 
 

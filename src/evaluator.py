@@ -28,6 +28,7 @@ from openai import OpenAI
 from pydantic import ValidationError
 from sklearn.metrics import cohen_kappa_score
 
+from src.run_context import EvaluationStageResult
 from src.schemas import GeneratedRecord, JudgeResult
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -219,7 +220,7 @@ def evaluate_batch(
     client: instructor.Instructor | None = None,
     *,
     use_cache: bool = True,
-) -> list[JudgeResult]:
+) -> EvaluationStageResult:
     """Evaluate all records in a batch using the LLM judge.
 
     Args:
@@ -228,12 +229,16 @@ def evaluate_batch(
         use_cache: Whether to use the cache.
 
     Returns:
-        List of JudgeResult objects, one per record.
+        EvaluationStageResult with per-record outcome accounting —
+        `records` holds only the JudgeResults that succeeded; `failed`
+        counts the rest, so `total` always accounts for every input record
+        instead of silently shrinking the denominator.
     """
     if client is None:
         client = _create_client()
 
     results: list[JudgeResult] = []
+    failed_count = 0
     total = len(records)
 
     for i, record in enumerate(records, 1):
@@ -241,11 +246,15 @@ def evaluate_batch(
         try:
             result = evaluate_record(client, record, use_cache=use_cache)
             results.append(result)
-        except (ValidationError, Exception) as exc:
+        except Exception as exc:
             logger.error("Failed to evaluate %s: %s", record.trace_id, exc)
+            failed_count += 1
 
-    logger.info("Evaluation complete: %d/%d records evaluated", len(results), total)
-    return results
+    logger.info(
+        "Evaluation complete: %d/%d records evaluated, %d failed",
+        len(results), total, failed_count,
+    )
+    return EvaluationStageResult(records=results, failed=failed_count)
 
 
 # ---------------------------------------------------------------------------
@@ -491,9 +500,11 @@ if __name__ == "__main__":
     print(f"Loaded {len(records)} records")
 
     print("\nRunning LLM-as-Judge evaluation...")
-    results = evaluate_batch(records)
-    csv_path = save_llm_labels(results)
-    json_path = save_llm_labels_json(results)
+    eval_result = evaluate_batch(records)
+    if eval_result.failed:
+        print(f"  {eval_result.failed}/{eval_result.total} records failed evaluation")
+    csv_path = save_llm_labels(eval_result.records)
+    json_path = save_llm_labels_json(eval_result.records)
     print(f"\nDone! Labels saved to:\n  CSV:  {csv_path}\n  JSON: {json_path}")
 
     # Check for manual labels and compute agreement if available
