@@ -1,0 +1,57 @@
+%% docs/architecture/diagrams/labeling-import-flow.mermaid
+%% ADR-007 — how four raters land in one long-format label table, and which
+%% paths are structurally prevented from contaminating ground truth.
+%% Read with ADR-007 (why) and docs/architecture/overview.md (component map).
+
+flowchart TD
+    subgraph HUMAN["Human ground truth (wide at the boundary)"]
+        R1["Ruby: random core<br/>30 records, seeded, stratified 5x3<br/>all 6 modes"]
+        R2["Ruby: Goodhart set R7<br/>~10 v2_corrected records<br/>sampled blind to judge labels"]
+        WIDE["wide grid CSV<br/>1 row per record, 1 col per mode"]
+        R1 --> WIDE
+        R2 --> WIDE
+    end
+
+    subgraph ASSIST["Model-assisted, unblind (enriched subset)"]
+        FP["Fable pre-labels<br/>~15 judge-flagged records<br/>oversampling rare modes"]
+        RAW["raw_pre_labels.json<br/>kept in run dir for the<br/>anchoring-risk disclosure R9"]
+        ADJ{"Ruby adjudicates<br/>EVERY item<br/>confirm or override"}
+        FP --> RAW
+        FP --> ADJ
+    end
+
+    subgraph BLIND["Independent blind rater"]
+        CB["labeling.blind_rater<br/>all 150 records<br/>content-only code path"]
+        NB["import graph contains NO<br/>label / metrics readers<br/>asserted by test ADR-007 §3"]
+        CB -.enforced by.-> NB
+    end
+
+    subgraph JUDGE["System under test"]
+        J1["GPT-4o judge<br/>replicate=1<br/>from pipeline run"]
+        J2["stability re-judge<br/>replicate=2, use_cache=False<br/>own run_id ADR-006 §6"]
+    end
+
+    IMP["labeling.import<br/>melts wide to long,<br/>stamps provenance"]
+
+    WIDE -->|"rater_kind=human<br/>blind=n/a"| IMP
+    ADJ -->|"rater_kind=claude_adjudicated<br/>blind=false"| IMP
+    RAW -.->|"NEVER enters as ground truth"| X["(excluded)"]
+    CB -->|"rater_kind=claude_blind<br/>blind=true"| IMP
+    J1 -->|"rater_kind=judge"| IMP
+    J2 -->|"rater_kind=judge"| IMP
+
+    IMP --> LT[("results/runs/RUN_ID/labels.csv<br/>append-only, long format<br/>run_id, trace_id, stage, mode, label,<br/>rater_id, rater_kind, blind, replicate,<br/>labeled_at, source_file")]
+
+    LT --> ST["stats.py<br/>groupbys and pivots<br/>over ONE table"]
+
+    ST --> S1["agreement + Cohen kappa<br/>zero-prevalence modes report<br/>UNDEFINED, not a number R5"]
+    ST --> S2["three-way matrix<br/>human / GPT-4o / Claude"]
+    ST --> S3["sensitivity + specificity<br/>vs adjudicated ground truth<br/>survives enrichment"]
+    ST --> S4["judge flip rate<br/>replicate 1 vs 2"]
+    ST --> S5["prevalence + Wilson CIs<br/>random core ONLY"]
+
+    GUARD{{"enrichment guard:<br/>prevalence functions RAISE<br/>if fed enriched-subset rows<br/>ADR-007 §5"}}
+    GUARD -.blocks.-> S5
+
+    CORR["correction loop"]
+    ST -.->|"frozen fence:<br/>Claude rater is validation-side only,<br/>never feeds correction"| CORR

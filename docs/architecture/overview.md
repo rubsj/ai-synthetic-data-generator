@@ -53,8 +53,20 @@ flowchart TD
     GATE -- pass --> PUB[results/ canonical<br/>stamped run_id]
     GATE -- fail --> QUAR[run stays in results/runs/<br/>never canonical]
     PUB --> APP[README + Streamlit]
-    OLD[Mar-2 results] --> ARCH[results/archive/run-2026-03-02/]
+    OLD[baseline run results] --> ARCH[results/archive/run-2026-03-02/]
 ```
+
+### Detailed call sequences
+
+The flowchart above is the system at data-flow zoom. Call-level detail — what each stage
+receives, what it returns, and where a check fires — lives one file per flow in
+`docs/architecture/diagrams/`:
+
+| Diagram | Answers |
+|---|---|
+| `run-context-flow.mermaid` | How `RunContext` is threaded as an explicit argument through every stage, and how the call ledger accumulates against the 1,000-call ceiling (ADR-006 §1, §2, §4) |
+| `labeling-import-flow.mermaid` | How four raters reach one long-format `labels.csv`, which paths are blind, and where the enrichment guard blocks prevalence math (ADR-007) |
+| `publish-gate-flow.mermaid` | Every condition between "a run finished" and "a run is canonical", including the baseline run's bug shape as an explicit hard error (ADR-006 §3, §5) |
 
 ## Ownership rules (the load-bearing invariants)
 

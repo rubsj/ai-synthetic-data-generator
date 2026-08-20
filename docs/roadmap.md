@@ -6,7 +6,7 @@ Five working days. Each day opens with `/plan-day` (Socratic Gate + validator) a
 
 ## Day 1 — Fix the instrument (R1, R2; ADR-006 implementation)
 
-- Finish R1 forensics: confirm the exact trigger of the Mar-2 correction no-op (prime suspect:
+- Finish R1 forensics: confirm the exact trigger of the baseline run's correction no-op (prime suspect:
   the swallowed-exception catch-all; evidence so far: 30/30 records byte-identical, no
   `v2_corrected` tags).
 - Build `RunContext` + run-scoped output directories + API-call counter (ceiling 1,000).
@@ -31,7 +31,8 @@ Five working days. Each day opens with `/plan-day` (Socratic Gate + validator) a
 ## Day 3 — The canonical run (R4, R6, R8)
 
 - One full 4-stage run at 150 records under a single run_id; publish through the gate.
-- Archive Mar-2 artifacts to `results/archive/run-2026-03-02/` with a one-line note (R4).
+- Archive the baseline run's artifacts to `results/archive/run-2026-03-02/` with a one-line note (R4).
+  The dated path is fixed by frozen R4 and stays — a path is provenance, not prose.
 - Stability re-judge: ~50 records, `use_cache=False`, own run_id (~50 GPT-4o calls);
   per-mode flip rate into the label table (R6).
 - `stats.py`: Wilson CIs on all failure rates + the headline reduction; >80% target evaluated

@@ -30,7 +30,8 @@ from dotenv import load_dotenv
 from openai import OpenAI
 from pydantic import ValidationError
 
-from src.schemas import Category, DIYRepairRecord, Difficulty, GeneratedRecord
+from src.run_context import CorrectionStageResult
+from src.schemas import DIYRepairRecord, GeneratedRecord
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _CACHE_DIR = _PROJECT_ROOT / "data" / "cache"
@@ -181,6 +182,19 @@ def correct_record(
     return corrected
 
 
+class CorrectionNoOpError(RuntimeError):
+    """Raised when a batch had records flagged for correction but nothing
+    was actually changed.
+
+    This is the R1 bug's signature, encoded as an invariant: flagged
+    failures plus zero records changed is exactly how the baseline run's
+    correction stage silently produced no output while still "succeeding" —
+    30/30 records byte-identical to their inputs, 0 tagged corrected. A
+    batch with no flagged failures (nothing to correct) does not raise this;
+    only a batch that tried and changed nothing does.
+    """
+
+
 def correct_batch(
     records: list[GeneratedRecord],
     judge_results: list[dict],
@@ -188,7 +202,7 @@ def correct_batch(
     *,
     use_cache: bool = True,
     version_tag: str = "v1_corrected",
-) -> list[GeneratedRecord]:
+) -> CorrectionStageResult:
     """Correct all records that have >=1 failure.
 
     Args:
@@ -200,8 +214,13 @@ def correct_batch(
             (e.g. "v1_corrected", "v2_corrected").
 
     Returns:
-        List of GeneratedRecord objects — corrected records replace originals,
-        clean records pass through unchanged.
+        CorrectionStageResult with per-record outcome accounting —
+        corrected records replace originals, clean/failed/skipped records
+        pass through unchanged.
+
+    Raises:
+        CorrectionNoOpError: if one or more records were flagged for
+            correction and none of them actually changed.
     """
     if client is None:
         client = _create_client()
@@ -211,14 +230,16 @@ def correct_batch(
 
     corrected_records: list[GeneratedRecord] = []
     corrected_count = 0
-    unchanged_count = 0
+    clean_count = 0
+    failed_count = 0
+    skipped_count = 0
 
     for record in records:
         judge = judge_by_id.get(record.trace_id)
         if judge is None:
             logger.warning("No judge result for %s — skipping", record.trace_id)
             corrected_records.append(record)
-            unchanged_count += 1
+            skipped_count += 1
             continue
 
         # Extract failures (label == 1)
@@ -231,7 +252,7 @@ def correct_batch(
         if not failures:
             # Record is clean — pass through
             corrected_records.append(record)
-            unchanged_count += 1
+            clean_count += 1
             continue
 
         try:
@@ -242,16 +263,29 @@ def correct_batch(
             )
             corrected_records.append(corrected_gen)
             corrected_count += 1
-        except (ValidationError, Exception) as exc:
+        except Exception as exc:
             logger.error("Failed to correct %s: %s", record.trace_id, exc)
             corrected_records.append(record)
-            unchanged_count += 1
+            failed_count += 1
 
     logger.info(
-        "Correction complete: %d corrected, %d unchanged",
-        corrected_count, unchanged_count,
+        "Correction complete: %d corrected, %d clean, %d failed, %d skipped",
+        corrected_count, clean_count, failed_count, skipped_count,
     )
-    return corrected_records
+
+    if (corrected_count + failed_count) > 0 and corrected_count == 0:
+        raise CorrectionNoOpError(
+            f"{failed_count} record(s) were flagged for correction but none "
+            "were actually changed — the correction stage produced no output."
+        )
+
+    return CorrectionStageResult(
+        records=corrected_records,
+        corrected=corrected_count,
+        clean=clean_count,
+        failed=failed_count,
+        skipped=skipped_count,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -663,16 +697,16 @@ def run_full_pipeline() -> dict:
     # ── Stage 2: Strategy A — correct v1 ──
     print("\n=== Strategy A: Individual Record Correction (V1) ===")
     v1_corrected = correct_batch(v1_records, v1_judge_results)
-    save_corrected_records(v1_corrected)
+    save_corrected_records(v1_corrected.records)
 
     # ── Stage 3: Evaluate corrected v1 ──
     print("\n=== Evaluating Corrected V1 ===")
-    v1c_judge = evaluate_batch(v1_corrected)
-    save_llm_labels(v1c_judge, filename="llm_labels_corrected.csv")
-    save_llm_labels_json(v1c_judge, filename="llm_labels_corrected.json")
+    v1c_judge = evaluate_batch(v1_corrected.records)
+    save_llm_labels(v1c_judge.records, filename="llm_labels_corrected.csv")
+    save_llm_labels_json(v1c_judge.records, filename="llm_labels_corrected.json")
     # TODO: accept JudgeResult directly — mismatch exists because correct_batch
     # was written to consume raw JSON from cache files
-    v1c_judge_dicts = [r.model_dump() for r in v1c_judge]
+    v1c_judge_dicts = [r.model_dump() for r in v1c_judge.records]
     print(f"  {_count_failures(v1c_judge_dicts, total_records)['total']} failures")
 
     # ── Stage 4: Strategy B — generate v2 ──
@@ -686,11 +720,11 @@ def run_full_pipeline() -> dict:
     # ── Stage 5: Evaluate v2 ──
     print("\n=== Evaluating V2 ===")
     v2_judge = evaluate_batch(v2_records)
-    save_llm_labels(v2_judge, filename="llm_labels_v2.csv")
-    save_llm_labels_json(v2_judge, filename="llm_labels_v2.json")
+    save_llm_labels(v2_judge.records, filename="llm_labels_v2.csv")
+    save_llm_labels_json(v2_judge.records, filename="llm_labels_v2.json")
     # TODO: accept JudgeResult directly — mismatch exists because correct_batch
     # was written to consume raw JSON from cache files
-    v2_judge_dicts = [r.model_dump() for r in v2_judge]
+    v2_judge_dicts = [r.model_dump() for r in v2_judge.records]
     print(f"  {_count_failures(v2_judge_dicts, total_records)['total']} failures")
 
     # ── Stage 6: Strategy A on v2 ──
@@ -698,16 +732,16 @@ def run_full_pipeline() -> dict:
     v2_corrected = correct_batch(
         v2_records, v2_judge_dicts, version_tag="v2_corrected"
     )
-    save_corrected_records(v2_corrected, filename="v2_corrected_records.json")
+    save_corrected_records(v2_corrected.records, filename="v2_corrected_records.json")
 
     # ── Stage 7: Evaluate corrected v2 ──
     print("\n=== Evaluating Corrected V2 ===")
-    v2c_judge = evaluate_batch(v2_corrected)
-    save_llm_labels(v2c_judge, filename="llm_labels_v2_corrected.csv")
-    save_llm_labels_json(v2c_judge, filename="llm_labels_v2_corrected.json")
+    v2c_judge = evaluate_batch(v2_corrected.records)
+    save_llm_labels(v2c_judge.records, filename="llm_labels_v2_corrected.csv")
+    save_llm_labels_json(v2c_judge.records, filename="llm_labels_v2_corrected.json")
     # TODO: accept JudgeResult directly — mismatch exists because correct_batch
     # was written to consume raw JSON from cache files
-    v2c_judge_dicts = [r.model_dump() for r in v2c_judge]
+    v2c_judge_dicts = [r.model_dump() for r in v2c_judge.records]
     print(f"  {_count_failures(v2c_judge_dicts, total_records)['total']} failures")
 
     # ── Stage 8: Build comparison metrics ──

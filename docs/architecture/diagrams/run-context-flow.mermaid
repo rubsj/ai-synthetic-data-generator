@@ -1,0 +1,53 @@
+%% docs/architecture/diagrams/run-context-flow.mermaid
+%% ADR-006 §1, §2, §4 — how RunContext is threaded through the pipeline.
+%% Read this with docs/architecture/overview.md (data flow) and ADR-006 (why).
+%% Key point: RunContext is METADATA about the run. It travels as a separate
+%% argument alongside the record payload; it never carries the records itself.
+
+sequenceDiagram
+    autonumber
+    participant Main as pipeline.run
+    participant Ctx as RunContext
+    participant Gen as generator.generate_batch
+    participant Jud as evaluator.judge_batch
+    participant Cor as corrector.correct_batch
+    participant Rep as reporting.publish
+    participant Dir as results/runs/RUN_ID/
+
+    Note over Ctx: Constructed ONCE per invocation.<br/>run_id, started_at, generator_model,<br/>judge_model, calls_used / 1000 ceiling,<br/>stage_ledger, run_dir
+    Main->>Ctx: RunContext.new()
+
+    rect rgb(240, 246, 252)
+        Note over Main,Dir: v1 half. ctx is arg 1 everywhere.<br/>Records flow back separately, as return values.
+        Main->>Gen: generate_batch(ctx, templates_v1, n=150)
+        Gen->>Ctx: ctx.charge(150)
+        Gen->>Dir: write records_v1.json
+        Gen-->>Main: StageResult[records, ok/failed per record]
+
+        Main->>Jud: judge_batch(ctx, records_v1, stage="v1")
+        Jud->>Ctx: ctx.charge(150)
+        Jud->>Dir: write labels rows (rater_kind=judge, replicate=1)
+        Jud-->>Main: StageResult[labels, evaluated/failed]
+
+        Main->>Cor: correct_batch(ctx, flagged_v1)
+        Cor->>Ctx: ctx.charge(len(flagged_v1))
+        Note over Cor: No bare except. Every record returns<br/>corrected | clean | failed as a VALUE.<br/>ADR-006 §4
+        Cor-->>Main: StageResult[records, corrected/clean/failed]
+
+        Main->>Jud: judge_batch(ctx, corrected_v1, stage="v1_corrected")
+        Jud->>Ctx: ctx.charge(len(corrected_v1))
+        Jud-->>Main: StageResult
+    end
+
+    rect rgb(245, 245, 245)
+        Note over Main,Dir: v2 half repeats the identical shape:<br/>build v2 templates from v1 failure patterns, then<br/>generate_batch / judge_batch / correct_batch / judge_batch<br/>with stage = "v2" and "v2_corrected". Same ctx object.
+    end
+
+    Note over Ctx: ctx.calls_used now ~960 of 1000.<br/>ctx.charge() raises before the ceiling is crossed.<br/>Every StageResult above carries the SAME run_id.
+
+    Main->>Rep: publish(ctx, all_stage_results)
+    Note over Rep: Single writer. Derives BOTH artifacts from<br/>this one in-memory snapshot. Never re-reads<br/>mutable label files. ADR-006 §3
+    Rep->>Dir: metrics.json + correction_comparison.json<br/>(stamped run_id + generated_at from ctx)
+    Rep-->>Main: PublishResult (see publish-gate-flow.mermaid)
+
+    Note over Main,Dir: The R6 judge-stability re-judge is NOT in this sequence.<br/>It runs under its own RunContext with use_cache=False<br/>so its ~50 calls stay off this run's ledger. ADR-006 §6
