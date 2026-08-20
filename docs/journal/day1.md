@@ -19,3 +19,17 @@ currently in test code setting use_cache=False only skips reading cache files ho
 
 
 The catch-all bug and cache-write bug are actually same shape of mistake - an API whose name suggests it does more than it really does. The catch all was swallowing the exception and returning a default  which was same as input string, and hence causing the exception to really be swallowed similarly `use_cache=False` led us to believe that there is no cache interaction but in reality it turned out to be no read cache only since we can clearly see it was doing cache write. Both the isssues were found by doing debugging and could not be found by doing code review only.
+
+## Phase 2
+In this phase we built RunContext. RunContext maintains run identity of the pipeline. In this phase RunContext is only created , its not yet threaded through the pipeline.
+We created `run_context.py` file. 
+In V1 we had catchall pass through approach of handling error where swallowed error meant , there was no way to determine if the record failed or did it report sucess with failed data. In this phase we have now created `CorrectionStageResult` and `EvaluationStageResult`.
+CorrectionStageResult maintains accounting for each record for correct_batch() run. In this class the `records` field holds all the records i.e.  corrected, clean, failed, and skipped all get appended to this records properties and hence the total is calculated by calling len(self.records)
+EvaluationStageResult maintains accounting for each record for evaluate_batch() run. In case of evaluation `records` holds only the judged results because a judgeRecord is produced only by a successful judge call. for failed judge call there is nothing to append to records and the  evaluate_batch() only increments the failed and hence to calculate total records this formula is used `len(self.records) + self.failed`
+
+change count is kept as computed property so that there is never any opportunity for any code to record the number which does not match the computed property value. Same fact stored as two different variables lead to the problems in R1.
+EvaluationStageResult does not have clean/skipped fields because in evaluation phase only judging is done and no correction is done. Since clean/skipped is appropriate state when any correction is done hence its not applicable for evaluation stage result. This is also partly the reason why the planned `RecordOutcome` was not needed. The Record outcome was created as planned but was not used and hence removed . It was  not needed because EvaluationStageResult does not have clean/skipped fields and CorrectionStageResult counts are plain ints and not typed against this planned object
+
+RecordOutcome being a deadcode introduced in this phase was caught only because , I questioned its usage. In real projects as well team creates code which is meant to do something and looks like doing something but in reality is dead code and adding to tech debt. Dead code leads to bugs by virtue of the fact that no one realizes its not needed and we keep maintaining it
+
+
